@@ -1,208 +1,277 @@
-# mac-se-video-converter
-Convert the video output of a Mac Plus/SE/Classic using a Raspberry Pi Pico to one of:
+# nsa-video-converter
 
-* A VESA compatible VGA signal.
-* Monochrome composite video.
+Shows the **North Star Advantage**'s built-in display on a VGA monitor, using
+a Raspberry Pi Pico. It reads the three signals the Advantage sends to its
+own CRT (video, horizontal sync and vertical sync, on main board connector
+**J7**), captures the 640×240 bitmap, and outputs 640×480 VGA with every line
+shown twice, so the picture keeps the shape of the original screen. Text and
+graphics come out pixel-exact, with no flicker or jitter.
 
-This is an active adapter that digitally reads the Mac's 512x342@60.15 and converts it. The VGA signal is to 1024x768@70.2 which should work with any VESA compatible VGA monitor. There is also an alternative slightly out of VGA 640x480@57.5 option as well. Composite video output is PAL 288p@50/576i@50 format. (Composite video should work with NTSC 480i@60 with some currently unwritten code tweaks.)
+Based on [mac-se-video-converter](https://github.com/guruthree/mac-se-video-converter)
+by guruthree (MIT licence).
 
-My use case for this is using an old Mac SE motherboard I have saved from back in the day. I imagine it could also be useful for if your CRT has died and can't source another, or for direct video capture.
+**Status: working on a real 60 Hz North Star Advantage.** The defaults in
+`config.h` are the values measured and tuned on that machine. 50 Hz machines
+are untested; see [Tuning](#tuning).
 
-Note, this has only been tested on a Mac SE, but the video signals should be the same.
+## Measured timing
 
-### Screenshots/Pictures/Videos
+What the converter measured on the tested Advantage, and what it uses:
 
-A YouTube video describing how it works:
+| | Measured / used | Notes |
+|---|---|---|
+| Line rate | 15,625 Hz (64.0 µs per line) | steady; reads 15,624.8 Hz on the Pico's timer |
+| Dot clock | **13.5 MHz**, 864 dots per line | worked out from the width of on-screen text, then confirmed pixel-exact |
+| HSYNC | positive pulse, about 11–12 µs | |
+| Frame rate | 59.64 Hz, 262 lines per frame | |
+| VSYNC | negative pulse, 14 lines (896 µs) | leaves 248 lines between pulses |
+| Video | high = lit pixel | |
+| Visible picture | 640 dots × 240 lines | |
+| First visible pixel | **197.5 dots** after the HSYNC leading edge (about 14.6 µs) | `NSA_H_START_DOTS` |
+| First visible line | **5 lines** after the end of VSYNC | `NSA_V_START_LINES` |
 
-[![Bringing a Mac SE back to life with a Raspberry Pi Pico #Marchintosh 2023](resources/youtube-thumb.jpg)](https://youtu.be/mNs1JePWvmg)
+The polarities match Table 6-4 of the ADVANTAGE Technical Manual with the
+main board jumpers at their factory settings. Jumpers W1–W3 can change them.
 
-The VGA picture on an LCD:
+Things that did *not* work, in case they save someone time:
 
-![A picture of it in action of my NEC LCD1450NX](resources/screenshot.jpg)
+* **A 16 MHz dot clock** (16 MHz ÷ 1024 also gives 15,625 Hz lines):
+  sampling was about 18% too fast, so roughly one column in six was doubled.
+* **A fractional PIO clock divider**: pixels jittered from line to line. The
+  Pico's system clock has to be a whole multiple of the dot clock. 189 MHz is
+  exactly 14 × 13.5 MHz, so every pixel is sampled exactly 14 cycles apart.
+* **Non-standard VGA line timing** (768 clocks per line instead of 800): an
+  LCD monitor resampled it unevenly. The output now uses the standard
+  800 × 525 timing for 640×480.
 
-Wired up for VGA:
+## Hardware
 
-![The whole setup](resources/whole_setup.jpg)
-
-Composite video on my PVM:
-
-![Composite video output](resources/composite.jpg)
-
-(Instead of interlacing, progressive scan is used to avoid being a flickery mess. Every 5th line skipped. This is janky and needs more work...)
-
-## Hardware Requirements
-* A Raspberry Pi Pico
-* A logic level converter
-* A breadboard might be useful
-
-For VGA output, a Pico VGA demo board or equivalent is needed:
-
-* [Pimoroni Pico VGA Demo Base](https://shop.pimoroni.com/products/pimoroni-pico-vga-demo-base?variant=32369520672851)
-* [pi3g](https://buyzero.de/products/raspberry-pi-pico-vga-audio-sd-expansion-board?variant=39412666335412)
-* Build your own from [schematics](https://datasheets.raspberrypi.com/rp2040/hardware-design-with-rp2040.pdf)
-
-For composite video output, a resistor digital-to-analog converter, or DAC, is needed. The code is written to use the DAC from the VGA demo board, so the easiest solution for composite video is also a VGA demo board.
-
-### VGA on the cheap
-
-I did this project to use my VGA demo board, but there's nothing that specifically requires it. This project can be done on the cheap with just the Pico in a bread board, the logic level converter, some resistors, and Dupont wires. I believe it would work something like this:
-
-* One 47 Ω resistor for any one of the R/G/B GPIO pins (e.g. GPIO 4) in the schematic to convert from 3.3 V to around 1 V, with after the resistor tied to the R/G/B pins of the VGA plug.
-* The 47 Ω resistor again from the HSYNC and VSYNC out GPIO pins (16 and 17).
-* The rest of the wiring for the logic level conversion and video signal in would be the same, as described below.
-
-Combined with an off-brand logic level converter, I'd guess you could build everything for less than 20 USD/GBP. (**Warning:** I haven't built this, so I don't know for sure if exactly what I've described works, but something similar should according to the VGA demo board schematics the Raspberry Pi Foundation have provided. If you do build it, let me know so I can update this!)
-
-### Composite on the cheap
-
-Composite video output requires a simple resistor DAC, like the one used on the VGA board. One can be built using 5 resistors with values of 8.06 kΩ, 4.02 kΩ, 2 kΩ, 1 kΩ, and 499 Ω connected to GPIO 0 through GPIO 4, with the output of all the resistors tied together.
-
-As with VGA on the cheap, the rest of the wiring, etc., would be the same and it could all be built at very low cost.
-
-## Software Requirements
-* [Pico C SDK](https://github.com/raspberrypi/pico-sdk])
-* [Pico Extras](https://github.com/raspberrypi/pico-extras)
-
-When compiling you'll need to make sure `pico_sdk_import.cmake` and `pico_extras_import.cmake` are in the root of the repository. After creating `build` and `generated` folders, `cd build && cmake .. && make` as usual.
-
-## Usage
+* Raspberry Pi Pico (RP2040)
+* VGA output: a Pimoroni / pi3g VGA demo base, or the DIY resistor build
+  used by mac-se-video-converter
+* **Level shifting, 5 V → 3.3 V, for the three signals.** The Advantage uses
+  5 V TTL and the Pico's pins are **not 5 V tolerant**. Use a logic level
+  converter (Advantage on the high-voltage side, Pico on the low-voltage
+  side), a Schmitt-trigger buffer powered from 3.3 V with 5 V-tolerant inputs
+  (see [Signal quality](#signal-quality)), or a resistor divider per signal
+  (e.g. 1 kΩ in series, 2 kΩ to ground).
+* A **ground** wire between the Advantage and the Pico.
+* Power the Pico from USB, or another 5 V supply into VSYS.
+  **Do not connect J7's +12 V to the Pico.**
 
 ### Wiring
 
-A harness or other connection to the Mac SE logic board will be needed for the VIDEO, HSYNC, VSYNC, GND, and +5V signals to be connected to the Pico. The VIDEO, HSYNC, and VSYNC signals are 5V logic, which will need to be converted to 3.3V logic for the Pico. Something like the [SparkFun Logic Level Converter](https://www.sparkfun.com/products/12009) can be used. Wire up the Mac to the HV side and the Pico to the LV side.
+| Advantage J7 signal | Through the level shifter to | Pico pin |
+|---|---|---|
+| Video | GPIO 20 | 26 |
+| Horizontal sync | GPIO 21 | 27 |
+| Vertical sync | GPIO 22 | 29 |
+| Ground | GND | 28 (or any GND) |
 
-The wiring should look like this:
+The J7 pin numbers are in **Table 6-4** of the ADVANTAGE Technical Manual.
+You can tap the signals with the CRT still connected, or unplug the CRT and
+use J7 directly.
 
-![Wiring overview](resources/wiring.png)
+On a Pimoroni VGA board, GPIO 20–22 need the same small modification as the
+Mac SE build: headers for GP20 and GP21 with their SD card traces cut, plus
+GP22. The three pins must be consecutive, in this order. Other choices can be
+set in `config.h`.
 
-(Note VSYS is Pico pin 39, +3.3V is Pico pin 36, GPIO20 is Pico pin 26, GPIO21 is Pico pin 27, and GPIO22 is Pico pin 29.)
+## Building
 
-I have made a power/data harness from an old ATX power supply 20-pin cable and old motherboard ATX 20-pin connector. This rewires an older ATX power supply to provide the Mac SE motherboard with power and also break out the needed pins for video.
+You need:
 
-**Important:** It seems that there may be a few variations of the logic board connector, please make sure you have the correct pin out for your board!!!
+* the [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk)
+  (developed with 2.3.1) and its ARM compiler, CMake and Ninja
+* [pico-extras](https://github.com/raspberrypi/pico-extras), for the scanvideo VGA library
+* Python 3 (the SDK runs a small script while building)
 
-### VGA board modifications
+### Windows (VS Code)
 
-The VGA demo board will need to be modified slightly. These directions are with reference to the Pimoroni VGA board.
+1. Install VS Code and its **Raspberry Pi Pico** extension. Create and build
+   one example project with it (any template, e.g. "blink"), so it downloads
+   the SDK, compiler, CMake, Ninja, picotool and pioasm into
+   `%USERPROFILE%\.pico-sdk`.
+2. Install Python 3 if you don't have it (`winget install Python.Python.3.12`,
+   or from python.org with "Add python.exe to PATH" ticked).
+3. Put this project's folder next to a `pico-extras` folder. If there isn't
+   one, `build.ps1` clones it there for you. Or pass a location with
+   `-Extras <path>`.
+4. Open the project folder in VS Code and press **Ctrl+Shift+B**, or run:
 
-* As the Pico will be powered via the Mac's power supply, the trace between VBUS and VSYS at the top right of the board should be cut. A header can be added on the VSYS (right) side to provide power.
+   ```
+   powershell -ExecutionPolicy Bypass -File .\build.ps1
+   ```
 
-* A 3.3V reference voltage is needed for the logic level converter, so a small wire will need to be soldered to the '+' pad on the right hand side 20-pin connector to provide this.
+   Add `-Clean` to start from an empty `build` folder, e.g. after updating
+   the tools.
 
-* 3 digital inputs are needed. Two of these are provided by the GP21 and GP20 headers that can be soldered on, for which the traces connecting them to SDD1 and SDD2 will need to be cut and headers soldered on. The third pin can be provided by GPIO 22, which will need to be soldered onto the 22 pad of the right hand side 20-pin connector. *Note:* With this modification I'm pretty sure the SD card cannot be used at the same time as video conversion.
+`build.ps1` finds the tools the extension installed, the prebuilt `pioasm`
+and `picotool`, and Python. It copies `pico_sdk_import.cmake` and
+`pico_extras_import.cmake` into the project, then runs CMake and Ninja.
 
-* A ground header will need to be soldered on.
+### Linux / macOS
 
-![A modified Pimoroni Pico VGA demo board](resources/vga_board.jpg)
+```
+export PICO_SDK_PATH=/path/to/pico-sdk
+export PICO_EXTRAS_PATH=/path/to/pico-extras
+cp $PICO_SDK_PATH/external/pico_sdk_import.cmake .
+cp $PICO_EXTRAS_PATH/external/pico_extras_import.cmake .
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
 
-### Composite video connection
+### Test pattern
 
-By default, the code assumes you are using composite video output through the VGA demo board. In which case, connect the composite video signal to the VGA pin 1 (the top right most pin). A ground connection can be made on pin 6 (the right most pin on the middle row).
+To check the VGA side without the Advantage, set `INPUT_MODE 0` in
+`config.h`. The Pico then shows a moving 640×240 test pattern:
 
-![Composite out of the VGA demo board](resources/compositedemoboard.jpg)
+![Moving test pattern, as the converter outputs it](test-pattern.gif)
 
-### Software
+It has a 1-pixel border around the edges, a frame counter, scrolling
+checkerboards, a grid, a bouncing ball, a line sweeping across, and dither
+swatches including 1-pixel stripes.
 
-If you wire things up as described above, nothing special required! Just copy the `mac.uf2` file to the Pico and that's it!
+### Flashing
 
-If you use an alternate video input pin configuration, the pin assignments can be changed at the top of the `se.h` file.
+Hold **BOOTSEL** on the Pico while plugging it in, then copy `build/nsa.uf2`
+onto the RPI-RP2 drive. After changing `config.h`, build and copy again.
 
-Choice of VGA or composite video output is specified in `mac.c` by setting the define for `OUTPUT_MODE` to 0 or 1 respectively.
-640x480 VGA resolution is activated by setting the define for `vga_mode` to `vga_mode_640x480_56` in `vga.h`.
+## Settings
 
-If you're using composite video mode, there are several options for it in `composite.h`:
+Everything is in `config.h`. The defaults are the tested values above.
 
-* Choosing between PAL and NTSC outputs (the latter is currently not written, PRs welcome) is set using the define for `Timings`.
-* The define `CONVERSION_MODE` can be set to 0 or 1 to specify half-resolution interlacing or skipping every 5 the line. Default is skipping lines as interlacing is a flickery mess.
-* If a custom resistor DAC is used, `dac.pio` will need to be modified to set the `DIVISIONS_PER_VOLT` define to the equivalent DAC voltage assuming 8-bits were set and the PIO `out` instructions and the `DAC_PIN_COUNT` define changed to reflect the number of pins used by your DAC.
+| Setting | Default | What it does |
+|---|---|---|
+| `INPUT_MODE` | `1` | 1 = North Star Advantage, 0 = moving 640×240 test pattern (no computer needed) |
+| `NSA_VIDEO_PIN`, `NSA_HSYNC_PIN`, `NSA_VSYNC_PIN` | 20, 21, 22 | input pins (three consecutive GPIOs) |
+| `NSA_HSYNC_ACTIVE_HIGH` | `1` | horizontal sync is a positive pulse |
+| `NSA_VSYNC_ACTIVE_HIGH` | `0` | vertical sync is a negative pulse |
+| `NSA_VIDEO_HIGH_IS_LIGHT` | `1` | video high = lit pixel |
+| `NSA_DOT_CLOCK_HZ` | `13500000` | the Advantage's dot clock |
+| `NSA_H_TOTAL_DOTS` | `0` | 0 = fixed dot clock. Above 0 = dot clock worked out from the measured line rate (only for machines whose timing drifts; less precise) |
+| `NSA_H_START_DOTS` | `197.5f` | dots from the HSYNC leading edge to the first visible pixel. Bigger moves the picture left; steps of 1/14 dot are possible |
+| `NSA_V_START_LINES` | `5` | lines from the end of VSYNC to the first visible line. Bigger moves the picture up (8 at most, since 248 − 240 = 8) |
+| `NSA_DEBUG_OVERLAY` | `0` | 1 = show the measured signal in three text rows at the bottom of the picture |
+| `NSA_PHASE_SWEEP` | `0` | 1 = search automatically for the steadiest sampling point (needs `NSA_DEBUG_OVERLAY 1`) |
+| `VGA_WHITE` | green phosphor | colour of lit pixels: green, white or amber |
+| `SYS_CLOCK_KHZ` | `189000` | Pico system clock, a whole multiple of the dot clock (189 MHz = 14 × 13.5 MHz) |
 
-## Troubleshooting
+**Changing the dot clock** also means changing `SYS_CLOCK_KHZ` to a whole
+multiple of it that the Pico's PLL can make. For example: 13 MHz → 156000,
+14 MHz → 168000, 16 MHz → 192000. The VGA pixel clock is the system clock
+divided by the whole number nearest 25 MHz, so 189 MHz gives 23.625 MHz
+(640×480 at 56 Hz).
 
-The screen is flickering/tearing, is that normal?
+## What you'll see
 
- * Yes there is a mismatch between the 60 Hz refresh rate output from the Mac and the conversion to the 70 Hz refresh rate of the VGA, which can result in flickering/tearing. Unfortunately there's no way around this. The refresh rate mismatch is necessary in order to be able to have the underlying pixel clocks be multiples of each other, needed for the PIO clock to be divisible by the system clock of the Pico.
+* **The Advantage's picture**, in green. The output refreshes at 56 Hz and the
+  Advantage at 59.6 Hz. With triple buffering the output only switches between
+  complete frames, so there's no tearing; now and then a frame is skipped.
+* **"NO SIGNAL FROM THE NORTH STAR ADVANTAGE"** if no vertical sync arrives.
+  The screen also shows whether horizontal sync is seen and at what rate. With
+  neither, check the wiring, ground and level shifter. With HSYNC but no
+  VSYNC, check the VSYNC wire and `NSA_VSYNC_ACTIVE_HIGH`.
+* **The diagnostics readout**, with `NSA_DEBUG_OVERLAY 1`. This one is from the
+  tested machine, partway through tuning, with "LOAD SYSTEM" on screen:
 
-The display says NO SIGNAL, what does this mean?
+  ```
+  LINE 15624.8 HZ  HSYNC 11.26 US  FRAME 59.64 HZ 262 LINES  VSYNC 14 LN 896 US
+  DOT CLOCK 13.500 MHZ (EXACT)  H START 196.50  V START 0  GOT 240/240 LINES
+  PICTURE X 1-87  Y 6-24  CHANGES 0   OVERLAY OFF: NSA_DEBUG_OVERLAY 0
+  ```
 
-* The converter was unable to detect a vertical sync (VSYNC) signal, please double-check the wiring.
+  * Row 1 is measured from the signal: line rate, HSYNC width, frame rate,
+    lines per frame, and the length of VSYNC.
+  * Row 2 is what the converter is using. EXACT means whole-cycle sampling.
+    GOT is how many of the 240 lines were captured in the last frame.
+  * Row 3 shows where lit pixels are in the captured picture (the readout's
+    own rows excluded). CHANGES is how many pixels changed since the
+    previous check, a tenth of a second earlier: 0 on a still screen, apart
+    from a blinking cursor.
 
-The colours are inverted! Black is white and white is black!
+## Tuning
 
-* Well that's odd, but can be corrected. Edit `mac.c` to change the define for `INVERTED_SIGNAL` to 1 and then rebuild.
+Only needed if your machine differs from the tested one, e.g. a 50 Hz
+Advantage. Turn on `NSA_DEBUG_OVERLAY` and put a screen on the Advantage
+that reaches all four edges, such as a full page of text.
 
-The screen is chopped off to the left and the right.
+1. **Signal.** Check row 1 against the manual. If the numbers look halved or
+   odd, a sync polarity setting is probably wrong.
+2. **Dot clock.** If it's wrong, text is stretched or squashed and some
+   columns are doubled or missing. Measure a known width of text: the
+   Advantage shows 80 characters of 8 dots, so 11 characters with the last
+   one 7 dots wide should cover 87 pixels. Then scale `NSA_DOT_CLOCK_HZ` by
+   (expected width ÷ measured width), keep dots per line a whole number,
+   and pick a matching `SYS_CLOCK_KHZ`.
+3. **Horizontal position, `NSA_H_START_DOTS`.** With content that uses the
+   full width, aim for PICTURE X 0–639: the last column showing and nothing
+   lost on the left. On the tested machine, 196.5 put the first column one
+   dot early and dropped the last one; 197.5 is exact.
+4. **Vertical position, `NSA_V_START_LINES`.** The bottom text row should be
+   complete, nothing should be cut off at the top, and GOT should say 240/240.
+5. **Flicker.** If CHANGES stays above 0 on a still screen, set
+   `NSA_PHASE_SWEEP 1` and rebuild. The converter steps the sampling point
+   through one dot (14 steps of 3 seconds each) and shows the average flicker
+   for each, e.g. `+5/14 BEST +3/14: 4 2 0 0 0 1 3 ...`. Add BEST to
+   `NSA_H_START_DOTS` (e.g. 197.5 + 3/14), then set the sweep back to 0. If
+   every step flickers about the same, the cause is electrical: see
+   [Signal quality](#signal-quality).
+6. **Monitor.** If the monitor crops an edge of the picture, run its **Auto
+   Adjust** (with the [test pattern](#test-pattern) if necessary: its 1-pixel
+   border should show on all four sides). The tested Dell LCD needed this once
+   for the 56 Hz mode, and remembers it.
+7. Set `NSA_DEBUG_OVERLAY 0` and rebuild.
 
-* Are you sure your monitor is handling the VGA signal properly? You may need to adjust the geometry to center the picture correctly.
+## Signal quality
 
-* It's possible your Mac's timings are slightly different than my Mac's. The amount of time needed to wait until picture pixel data is received can be changed in the `videoinput.pio` file. See the `pixelskiploop` assembly label. To move the picture to the left change `set y, 31` to a lower number to shift the image left. To shift the image right, copy paste the loop with a new label. To make fine adjustments, remove/add `nop [5]` commands to shift left and right respectively by one pixel.
+If flicker doesn't depend on the sampling point, the signal edges are
+probably noisy or slow. Things that help:
 
-Some rows of pixels look like they're flickering side to side by a pixel or two.
+* Short wires, with a ground wire run alongside the signal wires.
+* Avoid plain resistor dividers on HSYNC: they slow the edges down.
+* Best: a Schmitt-trigger buffer powered from 3.3 V with 5 V-tolerant inputs,
+  e.g. a 74LVC14 (inverting) or 74LVC1G17 / 74LVC2G17 (non-inverting). It
+  level shifts and cleans up the edges in one chip. With the inverting
+  74LVC14, flip all three polarity settings in `config.h`.
 
-* I observed this after running the full MacBench 2.0 test suite to test out my Radius Accelerator 25. I have no idea what could be the underlying issue, maybe some cycles got skipped or missed due to CPU load? A reset of my Mac SE fixed the issue.
+## How it works
 
-Some pixels are flickering black, maybe in a row or column.
-It might also look like noise (e.g., [#5](https://github.com/guruthree/mac-se-video-converter/issues/5)).
+* **Core 0, input.** A PIO state machine on pio1 waits for the end of
+  vertical sync. On every HSYNC leading edge it then waits
+  `NSA_H_START_DOTS` and samples 640 pixels, running at the full 189 MHz
+  system clock with exactly 14 cycles per pixel. The program is assembled
+  in C at start-up, so the sync polarity settings change the program itself,
+  and no `.pio` file or pioasm step is needed. DMA channel 6 throws away the
+  lines above the picture, then chains to channel 7, which stores 240 lines.
+  A GPIO interrupt on both edges of both syncs measures the signal. At each
+  vertical sync it publishes the finished frame and restarts the capture.
+* **Core 1, output.** The pico-extras scanvideo library (pio0, DMA channels
+  0–2) produces 640×480 with standard 800 × 525 timing, at 23.625 MHz
+  (189 MHz ÷ 8, 56 Hz), showing each of the 240 lines twice.
+* **Triple buffering.** The input fills one buffer, one holds the newest
+  complete frame, and the output shows the third. The output only switches at
+  the start of its own frame, so there's no tearing.
 
-* There is probably a slight signal timing mismatch. In `videoinput.pio` add/remove *single* `nop` commands before the `mov y, osr` before pixel loop. By single, I mean either `nop` on its own or changing `nop [23]` to `nop [22]` or to `nop [24]`.
+Frame buffer format, for anyone adding another input source: 240 rows ×
+80 bytes, 1 bit per pixel, bit 0 = the leftmost pixel of each byte,
+1 = black.
 
-Some, but not all, rows of pixels are misaligned and off the screen.
+## Files
 
-* Oh dear. The code did this originally and was very difficult to fix. Try the previous fix.
+| File | Contents |
+|---|---|
+| `config.h` | all settings |
+| `main.c` | start-up: clocks, buffers, the two cores |
+| `nsa_input.h` | North Star Advantage capture, measurements, readout, phase sweep |
+| `vga_out.h` | VGA output |
+| `framebuffer.h` | triple buffering, drawing helpers, 5×7 font |
+| `testpattern.h` | the built-in test pattern (`INPUT_MODE 0`) |
+| `test-pattern.gif` | animation of the test pattern, for this README |
+| `CMakeLists.txt` | build definition |
+| `build.ps1`, `.vscode/tasks.json` | Windows build script and VS Code build task |
 
-* Even more oh dear. I believe the underling issue is a timing issue with the horizontal sync matching up with the PIO clock. Maybe. I'm not entirely sure how I fixed this other than by working on the PIO code in `videoinput.pio`. Try fiddling around with the `wait X pin 1` commands that wait for the horizontal sync. Maybe move it to right before the final `jmp x-- hsyncloop`. The perfect combination is out there.
+## Licence
 
-The picture is rolling sideways.
-
-* Oh dear times three. See the previous issue.
-
-The composite video picture doesn't look good.
-
-* Yes.
-
-I have no picture.
-
-* Does your monitor detect a signal? If not, please check the connection or try a different monitor.
-
-* Is the Pico's on board LED flashing? This should be not too fast and not too slow - about 30 hz. If you have flashing than the Pico is reading the VSYNC signal and at least your Mac is working. It's still possible however that the HSYNC or VIDEO signals aren't being read properly, e.g., due to a too low voltage or timing issues. The RP2040 is [maybe a little bit 5 V GPIO input tolerant](https://hackaday.com/2023/04/05/rp2040-and-5v-logic-best-friends-this-fx9000p-confirms/), so you might test without any logic level shifting, BUT DO THIS AT YOUR OWN RISK! YOU COULD DAMAGE SOMETHING! For timing issues check some of the recommendations above for adjusting them.
-
-* If the pico isn't doing anything at all, double-check you have flashed it correctly. It's possible the VSYNC signal (and others) aren't being read properly. Check your wiring, the logic level converter, etc. Check the signal voltages on a oscilloscope if you can.
-
-* Does your Mac chime? If there's no chime there's probably no video signal to display.
-
-The picture is slightly yellow (or some other amount of not white).
-
-* Good news, you can change the definition of white! If you are using a full colour VGA implementation you can change what colour represents white pixels at `#define WHITE 0x7FFF` at the top of `vga.h`. Try `0xFFFE` (via [DosFox and hkz](https://tech.lgbt/@DosFox)) or try `0xFFDF` for a whiter picture. But why stop there? Go crazy. Make it amber `0x5DF`? Make it green `0x7C0`? The format is BGR555 in a 16 bit unsigned integer, so shift 5 bits of blue 11 bits, 5 bits of green shifted 6 bits, and 5 bits of red unshifted (as defined [here](https://github.com/raspberrypi/pico-extras/blob/2267457e2611b51553753800e1102ac18ae25dac/src/rp2_common/pico_scanvideo_dpi/include/pico/scanvideo.h#L24C1-L34C44)). Or use the `PICO_SCANVIDEO_PIXEL_FROM_RGB8(R,G,B)` helper function.
-
-### Tested Macs
-
-* Macintosh SE FDHD
-* [Macintosh 128k/512k via Robin Grosset](https://twitter.com/robingrosset/status/1645179479231197185)
-* [Macintosh Plus Clone via DosFox](https://tech.lgbt/@DosFox/112956255219578599) (without logic level converter)
-* [Macintosh Plus via @TimRustige](https://github.com/guruthree/mac-se-video-converter/issues/5) - required adjusting `nop [23]` to `nop [22]`.
-* [Macintosh Classic II via @TimRustige](https://github.com/guruthree/mac-se-video-converter/issues/6) - required `#define INVERTED_SIGNAL 1`.
-* [Macintosh Classic via @Astro1345321](https://github.com/guruthree/mac-se-video-converter/issues/7) - required `#define INVERTED_SIGNAL 1`.
-
-### Tested screens
-
-These screens have been reported to work/not work. Please submit PRs/issues if you have tested other screens so that this list can be updated.
-
-| Brand     | Model          | Works? | Notes                         |
-|-----------|----------------|--------|-------------------------------|
-| AOC       | 2250W          | YES    |                               |
-| CTX       | 1565D          | YES    | CRT                           |
-| Iiyama    | ???            | YES    | via Robin Grosset             |
-| Lenovo    | T24h-20        | YES    | (via HDMI adapter)            |
-| NEC       | LCD1450NX      | YES    |                               |
-| Sony      | KDL-37S5500    | NO     | TV, neither VGA nor HDMI      |
-| Sony      | PVM-9220ME     | YES    | Composite video               |
-| Dell      | ???            | YES    | via DosFox                    |
-| LG        | M237WDP        | YES    | via @TimRustige               |
-| Eizo      | L367           | YES    | via @TimRustige               |
-| Samsung   | ???            | YES    | via @Astro1345321             |
-
-## Other similar projects
-
-* [PicoATX power supply for compact Macs](https://github.com/dekuNukem/PicoRC)
-* [Classic Mac to DVI with Pico PIO](https://twitter.com/robingrosset/status/1401535750588485632)
-* [SE-VGA](https://github.com/techav-homebrew/SE-VGA)
-* [Compact Mac video adapter](https://www.waveguide.se/?article=compact-mac-video-adapter)
+MIT, see `LICENSE`. Based on mac-se-video-converter, Copyright (c) 2022–2025
+guruthree.

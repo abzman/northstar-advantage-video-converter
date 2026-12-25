@@ -1,4 +1,4 @@
-# Build mac-se-video-converter on Windows using the tools installed by the
+# Build nsa-video-converter on Windows using the tools installed by the
 # Raspberry Pi Pico VS Code extension (in %USERPROFILE%\.pico-sdk).
 #
 # Usage, from this folder:
@@ -99,13 +99,37 @@ if (-not $picotoolDir) { throw "No prebuilt picotool found under $P. Build an ex
 Write-Host "pioasm     : $pioasmDir"
 Write-Host "picotool   : $picotoolDir"
 
-cmake -S $Repo -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-Dpioasm_DIR=$pioasmDir" "-Dpicotool_DIR=$picotoolDir"
+# Python 3: the SDK runs a small script while building (boot stage 2 checksum).
+# Prefer a copy the Pico extension downloaded, then any real installed Python.
+# (The "python.exe" in WindowsApps is only a Microsoft Store shortcut, skip it.)
+$python = Get-ChildItem (Join-Path $P "python") -Recurse -Filter python.exe -ErrorAction SilentlyContinue |
+          Sort-Object FullName | Select-Object -Last 1 | ForEach-Object { $_.FullName }
+if (-not $python) {
+    foreach ($name in @("python3", "python", "py")) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue |
+               Where-Object { $_.Source -notlike "*\WindowsApps\*" } | Select-Object -First 1
+        if ($cmd) {
+            if ($name -eq "py") {
+                $python = (& $cmd.Source -3 -c "import sys; print(sys.executable)" 2>$null)
+            } else {
+                $python = $cmd.Source
+            }
+            if ($python) { break }
+        }
+    }
+}
+if (-not $python) {
+    throw "Python 3 not found. Install it (https://www.python.org/downloads/ , tick 'Add python.exe to PATH', or run: winget install Python.Python.3.12), open a new terminal, and build again with -Clean."
+}
+Write-Host "Python     : $python"
+
+cmake -S $Repo -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-Dpioasm_DIR=$pioasmDir" "-Dpicotool_DIR=$picotoolDir" "-DPython3_EXECUTABLE=$python"
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed (if you changed tools, try again with -Clean)" }
 
 cmake --build $build
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 
-$uf2 = Join-Path $build "mac.uf2"
+$uf2 = Join-Path $build "nsa.uf2"
 Write-Host ""
 Write-Host "Done: $uf2"
-Write-Host "Hold BOOTSEL on the Pico while plugging it in, then copy mac.uf2 onto the RPI-RP2 drive."
+Write-Host "Hold BOOTSEL on the Pico while plugging it in, then copy nsa.uf2 onto the RPI-RP2 drive."

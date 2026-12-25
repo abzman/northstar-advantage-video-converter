@@ -1,4 +1,3 @@
-build
-generated
-pico_sdk_import.cmake
-pico_extras_import.cmake
+# build output (contains machine-specific paths)
+build/
+generated/

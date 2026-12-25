@@ -2,7 +2,7 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "Build mac.uf2",
+            "label": "Build nsa.uf2",
             "type": "shell",
             "command": "powershell",
             "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/build.ps1"],
@@ -10,7 +10,7 @@
             "problemMatcher": ["$gcc"]
         },
         {
-            "label": "Clean build mac.uf2",
+            "label": "Clean build nsa.uf2",
             "type": "shell",
             "command": "powershell",
             "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/build.ps1", "-Clean"],
