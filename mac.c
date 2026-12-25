@@ -38,7 +38,13 @@
 #define OUTPUT_MODE 0 // VGA
 //#define OUTPUT_MODE 1 // Composite
 
+// CHOOSE INPUT SOURCE (uncomment to select)
+//#define INPUT_MODE 0 // Mac Plus/SE/Classic logic board (se.h)
+#define INPUT_MODE 1 // standalone moving test pattern, no Mac needed (testpattern.h)
+// add further sources here, e.g. INPUT_MODE 2, see README_TESTPATTERN.md
+
 // if the video signal coming from the mac is inverted for some reason, change to 1
+// (the test pattern compensates for this, so it always looks the same)
 #define INVERTED_SIGNAL 0
 
 //#include <stdio.h>
@@ -58,7 +64,9 @@
 #include "pico/sync.h"
 #endif
 
+#if INPUT_MODE == 0
 #include "videoinput.pio.h"
+#endif
 #if OUTPUT_MODE == 1
 #include "dac.pio.h"
 #endif
@@ -73,7 +81,11 @@
 
 bool led_status = false;
 bi_decl(bi_1pin_with_name(PICO_DEFAULT_LED_PIN, "Status LED"));
+#if INPUT_MODE == 0
 #include "se.h"
+#elif INPUT_MODE == 1
+#include "testpattern.h"
+#endif
 #if OUTPUT_MODE == 0
 #include "vga.h"
 #elif OUTPUT_MODE == 1
@@ -85,12 +97,18 @@ void core1_entry();
 int main() {
     // set clock speed
     set_sys_clock_khz(CLOCK_SPEED/1e3, true);
+
     stdio_init_all(); // need to get VGA output working so that there's some isolation from the PC?
 
     // initialise onboard LED for debug flashing
     gpio_init(PICO_DEFAULT_LED_PIN);
     gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
     gpio_put(PICO_DEFAULT_LED_PIN, led_status = !led_status);
+
+#if INPUT_MODE == 1
+    // have a picture ready before the output starts reading the buffer
+    testpattern_init();
+#endif
 
     sleep_ms(1000);
     gpio_put(PICO_DEFAULT_LED_PIN, led_status = !led_status);
@@ -101,9 +119,14 @@ int main() {
 
     gpio_put(PICO_DEFAULT_LED_PIN, led_status = !led_status);
 
+#if INPUT_MODE == 0
     // setup everything for video capture
     se_init();
     se_main();
+#elif INPUT_MODE == 1
+    // generate the moving test pattern forever
+    testpattern_main();
+#endif
 
     // should never reach here
     while (1) {
